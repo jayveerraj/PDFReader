@@ -49,3 +49,38 @@ jobs:
         name: PDFReader-release
         path: ./app/build/outputs/apk/release/app-release.apk
         if-no-files-found: error
+
+  # Keeps one rolling release with the newest signed APK, so it can always be downloaded from
+  # https://github.com/jayveerraj/PDFReader/releases/latest/download/PDFReader.apk
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-latest-build
+
+    steps:
+    - name: Download release APK artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: PDFReader-release
+    - name: Check APK signature
+      run: |
+        APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+        "$APKSIGNER" verify app-release.apk
+        mv app-release.apk PDFReader.apk
+    - name: Update the latest-build release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        NOTES="Signed release APK built from $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        if gh release view latest-build > /dev/null 2>&1; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-build" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release upload latest-build PDFReader.apk --clobber
+          gh release edit latest-build --title "Latest signed build" --notes "$NOTES" --latest
+        else
+          gh release create latest-build PDFReader.apk --target "$GITHUB_SHA" --title "Latest signed build" --notes "$NOTES" --latest
+        fi
