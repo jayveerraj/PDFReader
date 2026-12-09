@@ -186,6 +186,7 @@ fun ViewerScreen(
             },
     ) {
         val pageWidthPx = (constraints.maxWidth * zoom).roundToInt()
+        val pageWidth = maxWidth * zoom
         val insets = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
         Box(
             Modifier
@@ -201,7 +202,7 @@ fun ViewerScreen(
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.width(maxWidth * zoom).fillMaxHeight(),
+                modifier = Modifier.width(pageWidth).fillMaxHeight(),
                 contentPadding = PaddingValues(
                     top = insets.calculateTopPadding() + 64.dp,
                     bottom = insets.calculateBottomPadding() + 16.dp,
