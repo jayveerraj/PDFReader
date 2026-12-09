@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">PDF Reader</string>
+    <string name="open_pdf">Open PDF</string>
+    <string name="empty_title">No PDF open</string>
+    <string name="empty_text">Open a PDF from your phone, or use \"Open with\" in your file manager.</string>
+    <string name="recent">Recent</string>
+    <string name="page_n">Page %1$d</string>
+    <string name="remove">Remove</string>
+    <string name="clear_recent">Clear recent files</string>
+    <string name="more">More</string>
+    <string name="back">Back</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="page_number_hint">Page (1–%1$d)</string>
+    <string name="go">Go</string>
+    <string name="cancel">Cancel</string>
+    <string name="night_mode">Night mode</string>
+    <string name="fit_width">Fit width</string>
+    <string name="page_counter">%1$d / %2$d</string>
+    <string name="error_password">This PDF is password protected and can\'t be opened.</string>
+    <string name="error_damaged">This file can\'t be opened. It may be damaged or not a PDF.</string>
+    <string name="error_not_found">The file can\'t be found. It may have been moved or deleted.</string>
+</resources>
