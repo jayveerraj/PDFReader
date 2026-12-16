@@ -9,7 +9,9 @@ A simple PDF viewer for Android. It only shows PDFs; it doesn't edit them.
 - Pinch to zoom (up to 5×), double-tap to zoom in or back out
 - Tap the page to hide the bars and read full screen
 - Go to page: tap the page number at the bottom, or use the menu
-- Night mode: white pages turn black with light text
+- Light, Paper, Sepia and Dark themes, remembered between sessions. Paper is a warm off-white, low-glare page; Dark turns white pages black with light text
+- Search the text of the PDF, with every match highlighted and buttons for the previous and next match (Android 15, or Android 12 to 14 with a recent Google Play system update)
+- Password-protected PDFs ask for their password (same Android versions as search). The password is never stored
 - Recent files, each reopening at the page you left it on
 
 ## Privacy
@@ -26,8 +28,8 @@ No ads, no analytics, no tracking and no logging.
 
 ## Limitations
 
-- Password-protected PDFs can't be opened.
-- Text can't be selected or searched (the built-in renderer only draws pages).
+- On Android 11 and older, and on Android 12 to 14 without a recent Google Play system update, text can't be searched and password-protected PDFs can't be opened.
+- Text can't be selected or copied.
 - Files opened with **Open with** or **Share** only appear under Recent when the sending app allows lasting access. Files picked with **Open PDF** always do.
 
 ## Download / build

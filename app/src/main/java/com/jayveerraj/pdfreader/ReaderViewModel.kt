@@ -26,6 +26,17 @@ class OpenDocument(
     val remembered: Boolean,
 )
 
+/** A password-protected PDF waiting for its password. The password itself is never stored. */
+data class PasswordRequest(val uri: Uri, val external: Boolean, val wrongPassword: Boolean)
+
+/** How pages are coloured: white paper becomes [paper] and black text becomes [ink]. */
+enum class PageTheme(val background: Long, val paper: Long, val ink: Long) {
+    Light(0xFFE4E4E4, 0xFFFFFFFF, 0xFF000000),
+    Paper(0xFFE2DCCF, 0xFFF6F1E7, 0xFF2E2A24),
+    Sepia(0xFFD8CCB2, 0xFFF4ECD8, 0xFF5B4636),
+    Dark(0xFF121212, 0xFF000000, 0xFFDDDDDD),
+}
+
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
     private val app get() = getApplication<Application>()
     private val prefs = application.getSharedPreferences("reader", Context.MODE_PRIVATE)
@@ -38,7 +49,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var error by mutableStateOf<Int?>(null)
         private set
-    var nightMode by mutableStateOf(prefs.getBoolean(KEY_NIGHT_MODE, false))
+    var passwordRequest by mutableStateOf<PasswordRequest?>(null)
+        private set
+    var theme by mutableStateOf(
+        PageTheme.entries.firstOrNull { it.name == prefs.getString(KEY_THEME, null) }
+            // Night mode was the only choice before the themes.
+            ?: if (prefs.getBoolean(KEY_NIGHT_MODE, false)) PageTheme.Dark else PageTheme.Light,
+    )
         private set
 
     /** Zero-based page the reader is on, kept up to date by the viewer. */
@@ -48,15 +65,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) { PdfFile.deleteTempCopies(app) }
     }
 
-    fun open(uri: Uri, external: Boolean) {
+    fun open(uri: Uri, external: Boolean, password: String? = null) {
         if (loading) return
         closeDocument()
         loading = true
         error = null
+        passwordRequest = null
         viewModelScope.launch {
             val remembered = keepAccess(uri)
             try {
-                val file = PdfFile.open(app, uri)
+                val file = PdfFile.open(app, uri, password)
                 val name = displayName(uri)
                 val savedPage = recents.firstOrNull { it.uri == uri.toString() }?.page ?: 0
                 val startPage = savedPage.coerceIn(0, file.pageCount - 1)
@@ -64,6 +82,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 document = OpenDocument(uri, name, file, startPage, external, remembered)
                 if (remembered) updateRecents(RecentFiles.add(recents, RecentFile(uri.toString(), name, startPage)))
             } catch (e: PdfOpenException) {
+                if (e.reason == PdfOpenException.Reason.Password && PdfSupport.advanced) {
+                    // Access is kept while the password is asked for, and given up in cancelPassword.
+                    passwordRequest = PasswordRequest(uri, external, wrongPassword = password != null)
+                    return@launch
+                }
                 error = when (e.reason) {
                     PdfOpenException.Reason.NotFound -> R.string.error_not_found
                     PdfOpenException.Reason.Password -> R.string.error_password
@@ -77,6 +100,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 loading = false
             }
         }
+    }
+
+    fun submitPassword(password: String) {
+        val request = passwordRequest ?: return
+        open(request.uri, request.external, password)
+    }
+
+    fun cancelPassword() {
+        val request = passwordRequest ?: return
+        passwordRequest = null
+        if (recents.none { it.uri == request.uri.toString() }) releaseAccess(request.uri)
     }
 
     /** Remembers the page the reader is on, so the file opens there next time. */
@@ -104,9 +138,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         error = null
     }
 
-    fun toggleNightMode() {
-        nightMode = !nightMode
-        prefs.edit { putBoolean(KEY_NIGHT_MODE, nightMode) }
+    fun changeTheme(new: PageTheme) {
+        theme = new
+        prefs.edit {
+            putString(KEY_THEME, new.name)
+            remove(KEY_NIGHT_MODE)
+        }
     }
 
     override fun onCleared() {
@@ -154,5 +191,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private companion object {
         const val KEY_RECENTS = "recent_files"
         const val KEY_NIGHT_MODE = "night_mode"
+        const val KEY_THEME = "theme"
     }
 }

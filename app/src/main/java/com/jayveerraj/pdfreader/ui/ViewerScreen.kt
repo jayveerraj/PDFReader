@@ -4,10 +4,12 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.RectF
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,11 +45,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +61,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -62,6 +71,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +84,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -93,9 +105,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.jayveerraj.pdfreader.OpenDocument
+import com.jayveerraj.pdfreader.PageTheme
 import com.jayveerraj.pdfreader.PdfFile
 import com.jayveerraj.pdfreader.R
 import com.jayveerraj.pdfreader.renderWidth
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -104,27 +118,41 @@ import kotlin.math.roundToInt
 private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 5f
 private const val DOUBLE_TAP_ZOOM = 2.5f
-private val DayBackground = Color(0xFFE4E4E4)
-private val NightBackground = Color(0xFF121212)
+private val MatchColor = Color(0x66FFD54F)
+private val CurrentMatchColor = Color(0x99FF8F00)
 
-/** Turns white paper black and black text light grey-white, keeping the page readable at night. */
-private val InvertColors = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            -1f, 0f, 0f, 0f, 255f,
-            0f, -1f, 0f, 0f, 255f,
-            0f, 0f, -1f, 0f, 255f,
-            0f, 0f, 0f, 1f, 0f,
+/** One search match: its page and its areas on the page, in PDF points. */
+private class SearchMatch(val page: Int, val areas: List<RectF>)
+
+/** Maps white paper to the theme's paper colour and black text to its ink colour, keeping other colours in between. */
+private fun PageTheme.colorFilter(): ColorFilter? {
+    if (this == PageTheme.Light) return null
+    fun channel(shift: Int): Pair<Float, Float> {
+        val p = (paper shr shift and 0xFF).toFloat()
+        val i = (ink shr shift and 0xFF).toFloat()
+        return (p - i) / 255f to i
+    }
+    val (rs, ro) = channel(16)
+    val (gs, go) = channel(8)
+    val (bs, bo) = channel(0)
+    return ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                rs, 0f, 0f, 0f, ro,
+                0f, gs, 0f, 0f, go,
+                0f, 0f, bs, 0f, bo,
+                0f, 0f, 0f, 1f, 0f,
+            ),
         ),
-    ),
-)
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ViewerScreen(
     document: OpenDocument,
-    nightMode: Boolean,
-    onToggleNightMode: () -> Unit,
+    theme: PageTheme,
+    onThemeChange: (PageTheme) -> Unit,
     onPageChange: (Int) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -141,9 +169,64 @@ fun ViewerScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var goToOpen by remember { mutableStateOf(false) }
     val currentPage by remember { derivedStateOf { pageAtCenter(listState) } }
+    val colorFilter = remember(theme) { theme.colorFilter() }
+
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val matches = remember { mutableStateListOf<SearchMatch>() }
+    var currentMatch by remember { mutableIntStateOf(-1) }
+    var searching by remember { mutableStateOf(false) }
+    var searchedFor by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    val matchesByPage by remember { derivedStateOf { matches.withIndex().groupBy { it.value.page } } }
 
     LaunchedEffect(currentPage) { onPageChange(currentPage) }
-    HideSystemBars(hidden = !barsVisible)
+    HideSystemBars(hidden = !barsVisible && !searchOpen)
+
+    /** Scrolls so that match [index] is in the upper part of the screen. */
+    fun showMatch(index: Int) {
+        val match = matches.getOrNull(index) ?: return
+        currentMatch = index
+        val size = file.pageSizes[match.page]
+        val viewport = listState.layoutInfo.viewportSize
+        val pageHeight = viewport.width.toFloat() * size.height / size.width
+        val top = match.areas.minOf { it.top } / size.height * pageHeight
+        scope.launch { listState.scrollToItem(match.page, (top - viewport.height / 3f).roundToInt().coerceAtLeast(0)) }
+    }
+
+    fun search(text: String) {
+        searchJob?.cancel()
+        matches.clear()
+        currentMatch = -1
+        searchedFor = null
+        if (text.isBlank()) return
+        searchJob = scope.launch {
+            searching = true
+            try {
+                // Starts at the current page and wraps around, so the nearest match is found first.
+                val start = currentPage
+                for (step in 0 until file.pageCount) {
+                    val page = (start + step) % file.pageCount
+                    file.search(page, text).forEach { matches.add(SearchMatch(page, it)) }
+                    if (currentMatch < 0 && matches.isNotEmpty()) showMatch(0)
+                }
+                searchedFor = text
+            } finally {
+                searching = false
+            }
+        }
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        searchOpen = false
+        query = ""
+        matches.clear()
+        currentMatch = -1
+        searchedFor = null
+    }
+
+    BackHandler(enabled = searchOpen) { closeSearch() }
 
     /** Changes the zoom level, keeping the point under [focus] (in screen pixels) in place. */
     fun zoomTo(target: Float, focus: Offset) {
@@ -167,7 +250,7 @@ fun ViewerScreen(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(if (nightMode) NightBackground else DayBackground)
+            .background(Color(theme.background))
             .clipToBounds()
             .pointerInput(Unit) {
                 detectPinch(
@@ -210,12 +293,36 @@ fun ViewerScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(file.pageCount, key = { it }) { index ->
-                    PdfPage(file, index, pageWidthPx, nightMode)
+                    val pageMatches = matchesByPage[index].orEmpty()
+                    PdfPage(
+                        file = file,
+                        index = index,
+                        targetWidth = pageWidthPx,
+                        theme = theme,
+                        colorFilter = colorFilter,
+                        matches = pageMatches.map { it.value.areas },
+                        currentMatch = pageMatches.firstOrNull { it.index == currentMatch }?.value?.areas,
+                    )
                 }
             }
         }
 
-        AnimatedVisibility(visible = barsVisible, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = searchOpen, enter = fadeIn(), exit = fadeOut()) {
+            SearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                onSearch = { search(query) },
+                searching = searching,
+                matchCount = matches.size,
+                currentMatch = currentMatch,
+                noMatches = searchedFor != null && searchedFor == query && matches.isEmpty(),
+                onPrevious = { if (matches.isNotEmpty()) showMatch((currentMatch - 1 + matches.size) % matches.size) },
+                onNext = { if (matches.isNotEmpty()) showMatch((currentMatch + 1) % matches.size) },
+                onClose = { closeSearch() },
+            )
+        }
+
+        AnimatedVisibility(visible = barsVisible && !searchOpen, enter = fadeIn(), exit = fadeOut()) {
             TopAppBar(
                 title = { Text(document.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
@@ -228,19 +335,20 @@ fun ViewerScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (file.canSearch) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.search)) },
+                                onClick = {
+                                    menuOpen = false
+                                    searchOpen = true
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.go_to_page)) },
                             onClick = {
                                 menuOpen = false
                                 goToOpen = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.night_mode)) },
-                            trailingIcon = { if (nightMode) Icon(Icons.Filled.Check, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onToggleNightMode()
                             },
                         )
                         DropdownMenuItem(
@@ -251,6 +359,34 @@ fun ViewerScreen(
                                 zoomTo(1f, Offset.Zero)
                             },
                         )
+                        HorizontalDivider()
+                        Text(
+                            stringResource(R.string.theme),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        PageTheme.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            when (option) {
+                                                PageTheme.Light -> R.string.theme_light
+                                                PageTheme.Paper -> R.string.theme_paper
+                                                PageTheme.Sepia -> R.string.theme_sepia
+                                                PageTheme.Dark -> R.string.theme_dark
+                                            },
+                                        ),
+                                    )
+                                },
+                                trailingIcon = { if (theme == option) Icon(Icons.Filled.Check, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onThemeChange(option)
+                                },
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -296,7 +432,15 @@ fun ViewerScreen(
 }
 
 @Composable
-private fun PdfPage(file: PdfFile, index: Int, targetWidth: Int, nightMode: Boolean) {
+private fun PdfPage(
+    file: PdfFile,
+    index: Int,
+    targetWidth: Int,
+    theme: PageTheme,
+    colorFilter: ColorFilter?,
+    matches: List<List<RectF>>,
+    currentMatch: List<RectF>?,
+) {
     val size = file.pageSizes[index]
     val width = renderWidth(targetWidth, size.width, size.height)
     // Keeps showing the previous drawing (for example at the old zoom level) until the new one is ready.
@@ -308,7 +452,7 @@ private fun PdfPage(file: PdfFile, index: Int, targetWidth: Int, nightMode: Bool
         Modifier
             .fillMaxWidth()
             .aspectRatio(size.width.toFloat() / size.height)
-            .background(if (nightMode) Color.Black else Color.White),
+            .background(Color(theme.paper)),
     ) {
         bitmap?.let {
             val image = remember(it) { it.asImageBitmap() }
@@ -317,10 +461,80 @@ private fun PdfPage(file: PdfFile, index: Int, targetWidth: Int, nightMode: Bool
                 contentDescription = stringResource(R.string.page_n, index + 1),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.FillBounds,
-                colorFilter = if (nightMode) InvertColors else null,
+                colorFilter = colorFilter,
             )
         }
+        if (matches.isNotEmpty()) {
+            Canvas(Modifier.fillMaxSize()) {
+                val scale = drawContext.size.width / file.pageSizes[index].width
+                matches.forEach { areas ->
+                    val color = if (areas === currentMatch) CurrentMatchColor else MatchColor
+                    areas.forEach { area ->
+                        drawRect(color, Offset(area.left * scale, area.top * scale), Size(area.width() * scale, area.height() * scale))
+                    }
+                }
+            }
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    searching: Boolean,
+    matchCount: Int,
+    currentMatch: Int,
+    noMatches: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    TopAppBar(
+        title = {
+            TextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(stringResource(R.string.search_hint)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.close_search))
+            }
+        },
+        actions = {
+            when {
+                searching && matchCount == 0 -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                noMatches -> Text(stringResource(R.string.search_none), style = MaterialTheme.typography.labelLarge)
+                matchCount > 0 -> Text(
+                    stringResource(R.string.search_count, currentMatch + 1, matchCount),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            IconButton(onClick = onPrevious, enabled = matchCount > 0) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.previous_match))
+            }
+            IconButton(onClick = onNext, enabled = matchCount > 0) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.next_match))
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        ),
+    )
 }
 
 @Composable

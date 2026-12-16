@@ -1,0 +1,33 @@
+A simple PDF viewer for Android. It only shows PDFs; it doesn't edit them.
+
+<b>Features</b>
+<ul>
+<li>Opens PDFs from the phone with the <b>Open PDF</b> button, or from other apps with <b>Open with</b> or <b>Share</b></li>
+<li>Pages scroll from top to bottom</li>
+<li>Pinch to zoom (up to 5×), double-tap to zoom in or back out</li>
+<li>Tap the page to hide the bars and read full screen</li>
+<li>Go to page: tap the page number at the bottom, or use the menu</li>
+<li>Light, Paper, Sepia and Dark themes, remembered between sessions. Paper is a warm off-white, low-glare page; Dark turns white pages black with light text</li>
+<li>Search the text of the PDF, with every match highlighted and buttons for the previous and next match (Android 15, or Android 12 to 14 with a recent Google Play system update)</li>
+<li>Password-protected PDFs ask for their password (same Android versions as search). The password is never stored</li>
+<li>Recent files, each reopening at the page you left it on</li>
+</ul>
+
+<b>Privacy</b>
+No ads, no analytics, no tracking and no logging.
+<ul>
+<li>The app has <b>no internet permission</b>, so it can't send anything anywhere. The build removes that permission even if a library asks for it.</li>
+<li>PDFs are drawn by Android's built-in PDF renderer. No third-party PDF library is used.</li>
+<li>The app only reads the files you open. It doesn't ask for storage permission.</li>
+<li>The recent files list and last pages are stored only in the app's own storage. Remove a file with ✕, or use <b>Clear recent files</b>. Removing a file also gives up the app's access to it.</li>
+<li>Android backup and device-to-device transfer are turned off.</li>
+<li>If another app shares a PDF in a way that can't be read directly, the app makes a temporary private copy, deleted when the PDF is closed.</li>
+<li>Only content:// links are accepted from other apps, never direct file paths.</li>
+</ul>
+
+<b>Limitations</b>
+<ul>
+<li>On Android 11 and older, and on Android 12 to 14 without a recent Google Play system update, text can't be searched and password-protected PDFs can't be opened.</li>
+<li>Text can't be selected or copied.</li>
+<li>Files opened with <b>Open with</b> or <b>Share</b> only appear under Recent when the sending app allows lasting access. Files picked with <b>Open PDF</b> always do.</li>
+</ul>
