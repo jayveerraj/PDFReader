@@ -4,6 +4,8 @@
     <string name="empty_title">No PDF open</string>
     <string name="empty_text">Open a PDF from your phone, or use \"Open with\" in your file manager.</string>
     <string name="recent">Recent</string>
+    <string name="continue_reading">Continue reading</string>
+    <string name="pdf_badge" translatable="false">PDF</string>
     <string name="page_n">Page %1$d</string>
     <string name="remove">Remove</string>
     <string name="clear_recent">Clear recent files</string>
